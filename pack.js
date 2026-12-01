@@ -82,7 +82,8 @@ export async function buildPack(assembly, entries, kegakiText, onStatus = () => 
 
 /** Tải + mở file gói. Trả về { assembly, kegaki, configs: [{ name, scene }] }. */
 export async function loadPack(url, onProgress = () => {}) {
-  const res = await fetch(url);
+  // Gui du dia chi trang (khong chi ten mien) de khop gioi han "Website" cua API key Google
+  const res = await fetch(url, { referrerPolicy: 'no-referrer-when-downgrade' });
   if (!res.ok) {
     // Google API tra ve JSON co ly do loi (vd: API chua bat, key bi chan, file chua chia se)
     let why = '';
