@@ -773,7 +773,7 @@ function pick(e) {
 // Bật nút "Đo" rồi chạm 2 điểm trên model. Chạm gần đỉnh (góc tấm, mép lỗ…) thì tự bắt
 // vào đỉnh (chấm xanh); không có đỉnh gần thì lấy điểm trên mặt (chấm vàng).
 // Đơn vị: mm (file 3MF của SolidWorks lưu theo mm, GLB giữ nguyên số liệu).
-const measure = { on: false, pts: [], group: new THREE.Group() };
+const measure = { on: false, kind: 'pt', pts: [], faces: [], faceLine: null, faceText: '', group: new THREE.Group() };
 measure.group.name = '__measure';
 scene.add(measure.group);
 const measureLineMat = new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true });
@@ -794,8 +794,88 @@ function setMeasureMode(on) {
 
 function clearMeasure() {
   measure.pts = [];
+  measure.faces = [];
+  measure.faceLine = null;
   rebuildMeasure();
 }
+
+// ---------- Đo mặt – mặt ----------
+// Chạm 2 mặt phẳng. Song song (lệch < 0.5°): khoảng cách vuông góc giữa 2 mặt.
+// Không song song: hiện góc giữa 2 mặt + khoảng cách vuông góc từ điểm chạm thứ 2 tới mặt 1.
+const FACE_PARALLEL_DEG = 0.5;
+const FACE_COLORS = [0x4dd2ff, 0xff9f4d];
+const faceMats = FACE_COLORS.map((c) => new THREE.MeshBasicMaterial({
+  color: c, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false,
+  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+}));
+
+// Mặt phẳng tại điểm chạm: { p, n (pháp tuyến, hệ toạ độ thế giới), tris (toạ độ thế giới để tô màu) }
+function facePickAt(sx, sy, rect) {
+  pointer.set((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObject(state.root, true)
+    .find((h) => h.object.isMesh && h.object.userData.instance && isInstanceVisible(h.object.userData.instance) && h.face);
+  if (!hit) return null;
+  const mesh = hit.object;
+  const g = mesh.geometry;
+  const pos = g.getAttribute('position');
+  const idx = g.index;
+  const triCount = idx ? idx.count / 3 : pos.count / 3;
+  const vi = (k) => (idx ? idx.getX(k) : k);
+  // Pháp tuyến hình học của tam giác vừa chạm (hệ toạ độ part)
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  a.fromBufferAttribute(pos, hit.face.a); b.fromBufferAttribute(pos, hit.face.b); c.fromBufferAttribute(pos, hit.face.c);
+  const nL = new THREE.Triangle(a, b, c).getNormal(new THREE.Vector3());
+  const dL = nL.dot(a);
+  // Gom mọi tam giác cùng mặt phẳng trong part này (để tô màu cả mặt)
+  const tris = [];
+  const n2 = new THREE.Vector3();
+  const tri = new THREE.Triangle();
+  const tolD = 0.05; // mm
+  for (let k = 0; k < triCount && tris.length < 60000 * 9; k++) {
+    a.fromBufferAttribute(pos, vi(3 * k)); b.fromBufferAttribute(pos, vi(3 * k + 1)); c.fromBufferAttribute(pos, vi(3 * k + 2));
+    tri.set(a, b, c).getNormal(n2);
+    if (n2.dot(nL) < 0.9999) continue;
+    if (Math.abs(nL.dot(a) - dL) > tolD) continue;
+    for (const v of [a, b, c]) { const w = v.clone().applyMatrix4(mesh.matrixWorld); tris.push(w.x, w.y, w.z); }
+  }
+  const n = nL.clone().transformDirection(mesh.matrixWorld);
+  return { p: hit.point.clone(), n, tris };
+}
+
+function faceMeasureCompute() {
+  measure.faceLine = null;
+  measure.faceText = '';
+  if (measure.faces.length !== 2) return null;
+  const [A, B] = measure.faces;
+  const cos = Math.min(1, Math.abs(A.n.dot(B.n)));
+  const ang = THREE.MathUtils.radToDeg(Math.acos(cos));
+  const d = new THREE.Vector3().subVectors(B.p, A.p).dot(A.n); // từ mặt 1 tới điểm chạm 2, theo pháp tuyến mặt 1
+  const foot = B.p.clone().addScaledVector(A.n, -d);         // chân vuông góc trên mặt 1
+  measure.faceLine = [foot, B.p.clone()];
+  const parallel = ang < FACE_PARALLEL_DEG;
+  measure.faceText = `${mm(Math.abs(d))} mm`;
+  return { parallel, ang, dist: Math.abs(d) };
+}
+
+function facePick(e) {
+  const rect = canvas.getBoundingClientRect();
+  if (measure.faces.length >= 2) measure.faces = [];
+  const f = facePickAt(e.clientX - rect.left, e.clientY - rect.top, rect);
+  if (!f) return;
+  measure.faces.push(f);
+  rebuildMeasure();
+}
+
+function setMeasureKind(kind) {
+  if (measure.kind === kind) return;
+  measure.kind = kind;
+  clearMeasure();
+}
+measureInfo.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mkind]');
+  if (b) setMeasureKind(b.dataset.mkind);
+});
 
 // ---------- Snap khi đo: Đầu mút / Tâm / Giao điểm / Vuông góc ----------
 // Lưới 3MF không có đường tròn thật: tâm lỗ được tính bằng cách lần theo vòng cạnh (đường cạnh
@@ -1068,6 +1148,7 @@ function measureSnapAt(sx, sy, rect, ref = null) {
 }
 
 function measurePick(e) {
+  if (measure.kind === 'face') { facePick(e); return; }
   const rect = canvas.getBoundingClientRect();
   if (measure.pts.length >= 2) measure.pts = []; // chạm tiếp sau khi đo xong -> bắt đầu lần đo mới
   const ref = measure.pts.length === 1 ? measure.pts[0].p : null;
@@ -1140,6 +1221,30 @@ function rebuildMeasure() {
     measure.group.remove(c);
   }
   const pts = measure.pts;
+  const fres = faceMeasureCompute();
+  measure.faces.forEach((f, i) => {
+    if (!f.tris.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(f.tris, 3));
+    const m = new THREE.Mesh(g, faceMats[i]);
+    m.renderOrder = 999;
+    m.frustumCulled = false;
+    measure.group.add(m);
+  });
+  if (measure.faceLine) {
+    const g = new THREE.BufferGeometry().setFromPoints(measure.faceLine);
+    const cols = [];
+    for (const x of [0, 1]) { const c = new THREE.Color(FACE_COLORS[x]); cols.push(c.r, c.g, c.b); }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    const dots = new THREE.Points(g, measureDotMat);
+    dots.renderOrder = 1001;
+    dots.frustumCulled = false;
+    measure.group.add(dots);
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(measure.faceLine), measureLineMat);
+    line.renderOrder = 1000;
+    line.frustumCulled = false;
+    measure.group.add(line);
+  }
   if (pts.length) {
     const g = new THREE.BufferGeometry().setFromPoints(pts.map((x) => x.p));
     const cols = [];
@@ -1164,8 +1269,24 @@ function rebuildMeasure() {
     measureInfo.hidden = true;
   } else {
     let html;
+    const modeBar = `<div class="mkind">`
+      + `<button data-mkind="pt" class="${measure.kind === 'pt' ? 'on' : ''}">${t('mkindPt')}</button>`
+      + `<button data-mkind="face" class="${measure.kind === 'face' ? 'on' : ''}">${t('mkindFace')}</button></div>`;
     const tag = (x) => `<span style="color:${SNAP_TYPES[x.type]?.css}">●</span> ${SNAP_TYPES[x.type] ? t('snap_' + x.type) : ''}`;
-    if (pts.length === 0) html = t('measure1');
+    if (measure.kind === 'face') {
+      const fl = measure.faces.length;
+      if (fl === 0) html = t('faceMeasure1');
+      else if (fl === 1) html = t('faceMeasure2');
+      else if (fres.parallel) {
+        html = `<div class="muted">${t('faceParallel')}</div><div><span class="big">${mm(fres.dist)}</span>mm</div>`
+          + `<div class="muted">${t('faceHint')}</div>`;
+      } else {
+        html = `<div class="muted">${t('faceNotParallel', fres.ang.toFixed(1))}</div>`
+          + `<div><span class="big">${mm(fres.dist)}</span>mm</div>`
+          + `<div class="muted">${t('faceDistToPlane')}</div>`
+          + `<div class="muted">${t('faceHint')}</div>`;
+      }
+    } else if (pts.length === 0) html = t('measure1');
     else if (pts.length === 1) html = `${t('measure2')}<div class="muted">${t('point1')}: ${tag(pts[0])}</div>`;
     else {
       const a = pts[0].p;
@@ -1175,7 +1296,7 @@ function rebuildMeasure() {
         + `<div class="muted">${tag(pts[0])} → ${tag(pts[1])}</div>`
         + `<div class="muted">${t('measureHint')}</div>`;
     }
-    measureInfo.innerHTML = html;
+    measureInfo.innerHTML = modeBar + html;
     measureInfo.hidden = false;
   }
   requestRender();
@@ -1183,14 +1304,20 @@ function rebuildMeasure() {
 
 // Nhãn khoảng cách đi theo trung điểm đoạn đo (gọi sau mỗi lần vẽ).
 function updateMeasureLabel() {
-  if (measure.pts.length !== 2) { measureLabel.hidden = true; return; }
-  const a = measure.pts[0].p;
-  const b = measure.pts[1].p;
+  let a, b, text;
+  if (measure.kind === 'face' && measure.faceLine) {
+    [a, b] = measure.faceLine;
+    text = measure.faceText;
+  } else if (measure.kind === 'pt' && measure.pts.length === 2) {
+    a = measure.pts[0].p;
+    b = measure.pts[1].p;
+    text = `${mm(a.distanceTo(b))} mm`;
+  } else { measureLabel.hidden = true; return; }
   _mv.copy(a).add(b).multiplyScalar(0.5).project(camera);
   if (_mv.z > 1) { measureLabel.hidden = true; return; }
   measureLabel.style.left = `${(_mv.x + 1) / 2 * canvas.clientWidth}px`;
   measureLabel.style.top = `${(1 - _mv.y) / 2 * canvas.clientHeight}px`;
-  measureLabel.textContent = `${mm(a.distanceTo(b))} mm`;
+  measureLabel.textContent = text;
   measureLabel.hidden = false;
 }
 
@@ -1623,4 +1750,4 @@ async function makePack() {
 })();
 
 // Cho phép kiểm tra từ console / test tự động
-window.__viewer = { makePack, openPack, state, loadKegaki, parseKegaki, measureSnapAt, loopCenter, THREE, measure, setMeasureMode, scene, camera, controls, fitView, selectInstances, requestRender, convertToGlb, convertAll, loadModelList };
+window.__viewer = { facePickAt, setMeasureKind, makePack, openPack, state, loadKegaki, parseKegaki, measureSnapAt, loopCenter, THREE, measure, setMeasureMode, scene, camera, controls, fitView, selectInstances, requestRender, convertToGlb, convertAll, loadModelList };
