@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { DRIVE_API_KEY } from './config.js';
 
 export const PACK_SUFFIX = '.fw.glb';
 
@@ -24,6 +25,7 @@ export function directUrl(link) {
   if (/drive\.google\.com$/i.test(u.hostname)) {
     const m = u.pathname.match(/\/file\/d\/([^/]+)/);
     const id = m ? m[1] : u.searchParams.get('id');
+    if (id && DRIVE_API_KEY) return `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(DRIVE_API_KEY)}`;
     if (id) return `https://drive.usercontent.google.com/download?id=${encodeURIComponent(id)}&export=download&confirm=t`;
   }
   return u.toString();
