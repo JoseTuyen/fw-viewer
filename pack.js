@@ -83,7 +83,16 @@ export async function buildPack(assembly, entries, kegakiText, onStatus = () => 
 /** Tải + mở file gói. Trả về { assembly, kegaki, configs: [{ name, scene }] }. */
 export async function loadPack(url, onProgress = () => {}) {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    // Google API tra ve JSON co ly do loi (vd: API chua bat, key bi chan, file chua chia se)
+    let why = '';
+    try {
+      const j = JSON.parse(await res.text());
+      const e = j.error || {};
+      why = [e.errors?.[0]?.reason || e.status, e.message].filter(Boolean).join(': ');
+    } catch { /* khong phai JSON */ }
+    throw new Error(`HTTP ${res.status}` + (why ? ` — ${why.slice(0, 300)}` : ''));
+  }
   const total = Number(res.headers.get('content-length')) || 0;
   let buf;
   if (res.body && total) {
