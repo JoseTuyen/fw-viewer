@@ -189,6 +189,12 @@ body.panel-hidden #panel { display: none; }
 }
 #measureInfo .big { font-size: 24px; font-weight: 700; color: #ffe14d; margin-right: 6px; }
 #measureInfo .muted { color: var(--muted); font-size: 13px; }
+#measureInfo .mkind { display: flex; gap: 6px; margin-bottom: 8px; pointer-events: auto; }
+#measureInfo .mkind button {
+  min-height: 40px; padding: 0 14px; border-radius: 8px; font-size: 15px;
+  border: 1px solid #555; background: #2a2f35; color: #ddd; cursor: pointer;
+}
+#measureInfo .mkind button.on { background: #ffe14d; color: #222; border-color: #ffe14d; font-weight: 700; }
 #measureLabel {
   position: absolute;
   transform: translate(-50%, -130%);
