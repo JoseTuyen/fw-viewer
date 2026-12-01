@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR — Formwork 3D Viewer</title>
+  <style>
+    :root { --bg: #1e2328; --panel: #2a3036; --line: #3b434b; --text: #e8ecef; --muted: #9aa5af; --btn: #38414a; --accent: #4a6a8a; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif; }
+    header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+    header h1 { font-size: 18px; margin: 0; flex: 1; }
+    a.tb, button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--btn); color: var(--text); font-size: 15px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+    button:disabled { opacity: .45; cursor: default; }
+    main { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 460px); gap: 16px; padding: 16px; }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+    section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+    h2 { font-size: 14px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
+    input[type=text] { width: 100%; min-height: 40px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: #1b1f23; color: var(--text); font-size: 15px; }
+    .hint { color: var(--muted); font-size: 12px; margin: 6px 0 16px; }
+    #crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-bottom: 8px; }
+    #crumbs a { color: #8fc1ff; cursor: pointer; text-decoration: none; }
+    #crumbs span.sep { color: var(--muted); }
+    #dirs { list-style: none; margin: 0; padding: 0; max-height: 52vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+    #dirs li { display: flex; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+    #dirs li:last-child { border-bottom: none; }
+    #dirs li:hover { background: #333b43; }
+    #dirs li .n { margin-left: auto; color: var(--muted); font-size: 13px; }
+    #dirs li.has { color: #bfe3c4; }
+    #dirs li.muted { color: var(--muted); cursor: default; }
+    #summary { margin: 12px 0 0; }
+    .warn { color: #ffcf6e; font-size: 13px; margin-top: 6px; }
+    #qrBox { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    #qrCanvas { background: #fff; max-width: 100%; height: auto; border-radius: 6px; }
+    #url { word-break: break-all; font-size: 12px; color: var(--muted); }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    #msg { min-height: 1.5em; font-size: 13px; color: #bfe3c4; text-align: center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 data-i18n="qrTitle">QRコード作成</h1>
+    <a class="tb" href="./" data-i18n="qrBack">← ビューアへ</a>
+    <button id="btnLang" data-i18n="langBtn" data-i18n-title="langTitle">🌐 日本語</button>
+  </header>
+  <main>
+    <section>
+      <h2 data-i18n="qrHost">サーバーのアドレス</h2>
+      <input id="host" type="text" spellcheck="false" autocomplete="off">
+      <div class="hint" data-i18n="qrHostHint"></div>
+      <h2 data-i18n="qrFolder">アセンブリのフォルダ</h2>
+      <div id="crumbs"></div>
+      <ul id="dirs"></ul>
+      <div id="summary"></div>
+    </section>
+    <section id="qrBox">
+      <canvas id="qrCanvas" width="10" height="10"></canvas>
+      <div id="url"></div>
+      <label><input id="withLabel" type="checkbox" checked> <span data-i18n="qrLabel">QRの下に名前を入れる</span></label>
+      <div class="row">
+        <button id="btnCopy" data-i18n="qrCopy">コピー</button>
+        <button id="btnSave" data-i18n="qrSave">PNG保存</button>
+        <a id="btnOpen" class="tb" target="_blank" data-i18n="qrOpen">ビューアで開いて確認</a>
+      </div>
+      <div id="msg"></div>
+    </section>
+  </main>
+  <script src="lib/qrcode/qrcode.js"></script>
+  <script type="module" src="qr.js"></script>
+</body>
+</html>

@@ -1,0 +1,231 @@
+:root {
+  --bg: #1f2429;
+  --panel: #2a3036;
+  --line: #3b434b;
+  --text: #e8ecef;
+  --muted: #9aa5ae;
+  --accent: #ff8c1a;
+  --btn: #38414a;
+  --btn-on: #4a6a8a;
+  --toolbar-h: 60px;
+  --panel-w: 320px;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, "Hiragino Sans", "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+  font-size: 15px;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+#toolbar {
+  height: var(--toolbar-h);
+  padding: 8px 10px;
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.tb, #modelSelect, #configSelect {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--btn);
+  color: var(--text);
+  font-size: 15px;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  flex: none;
+}
+.tb:active { filter: brightness(1.3); }
+.tb.toggle.on, .tb.active { background: var(--btn-on); }
+.tb:disabled { opacity: 0.4; }
+#modelSelect { max-width: 260px; }
+#configSelect { max-width: 300px; background: #3d4a3a; }
+/* PC / iPad ngang lớn: thiếu chỗ thì ô model, ô cấu hình co lại (cắt chữ) thay vì đẩy nút ra ngoài */
+#modelSelect, #configSelect { flex: 0 1 auto; min-width: 120px; }
+select[hidden] { display: none !important; }
+.sep { width: 1px; height: 32px; background: var(--line); flex: none; }
+
+#main {
+  position: absolute;
+  top: var(--toolbar-h);
+  left: 0; right: 0; bottom: 0;
+  display: flex;
+}
+
+#panel {
+  width: var(--panel-w);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  padding-left: env(safe-area-inset-left);
+}
+body.panel-hidden #panel { display: none; }
+
+#search {
+  margin: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px; /* >=16px để Safari không tự zoom khi gõ */
+}
+#modelTitle { padding: 0 12px 8px; color: var(--muted); font-size: 13px; word-break: break-all; }
+
+#partList {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 20px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  flex: 1;
+}
+.part-row, .inst-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 4px 8px 4px 12px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+.inst-row { min-height: 40px; padding-left: 40px; color: var(--muted); font-size: 14px; }
+.part-row.selected, .inst-row.selected { background: rgba(255, 140, 26, 0.22); }
+.part-row.hidden-part .pid, .inst-row.hidden-inst { opacity: 0.4; text-decoration: line-through; }
+.swatch { width: 14px; height: 14px; border-radius: 3px; flex: none; }
+.pid { font-weight: 700; min-width: 36px; }
+.ptitle { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.qty { color: var(--muted); font-variant-numeric: tabular-nums; }
+.eye {
+  width: 40px; height: 40px; flex: none;
+  border: none; border-radius: 6px;
+  background: transparent; color: var(--muted); font-size: 18px;
+}
+.eye:active { background: var(--btn); }
+
+#viewport { position: relative; flex: 1; min-width: 0; }
+#canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+#info {
+  position: absolute;
+  left: 12px; bottom: 40px;
+  max-width: min(560px, calc(100% - 24px));
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(20, 24, 28, 0.88);
+  border-left: 4px solid var(--accent);
+  font-size: 15px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+#info .big { font-size: 22px; font-weight: 700; color: var(--accent); margin-right: 8px; }
+#info .muted { color: var(--muted); font-size: 13px; }
+
+#status {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 12px 18px;
+  border-radius: 10px;
+  background: rgba(20, 24, 28, 0.9);
+  font-size: 16px;
+  max-width: 80%;
+  text-align: center;
+  white-space: pre-line;
+}
+#status:empty { display: none; }
+#status.error { border: 1px solid #e05555; color: #ffb3b3; }
+
+#stats {
+  position: absolute;
+  right: 10px; bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(20, 24, 28, 0.55);
+  pointer-events: none;
+  text-align: right;
+}
+
+@media (max-width: 900px) {
+  :root { --panel-w: 260px; }
+}
+.tb[hidden] { display: none; }
+
+/* Đo khoảng cách */
+#measureInfo {
+  position: absolute;
+  left: 12px; top: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(20, 24, 28, 0.88);
+  border-left: 4px solid #ffe14d;
+  font-size: 15px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+#measureInfo .big { font-size: 24px; font-weight: 700; color: #ffe14d; margin-right: 6px; }
+#measureInfo .muted { color: var(--muted); font-size: 13px; }
+#measureLabel {
+  position: absolute;
+  transform: translate(-50%, -130%);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(20, 24, 28, 0.9);
+  color: #ffe14d;
+  font-weight: 700;
+  font-size: 15px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#measureInfo[hidden], #measureLabel[hidden] { display: none; }
+
+/* Nhóm nút công cụ (Fit … Đo) */
+#tools { display: flex; align-items: center; gap: 8px; flex: 1 0 auto; }
+/* nút ngôn ngữ: đẩy sát mép phải của thanh công cụ */
+#btnLang { margin-left: auto; }
+/* nút tạo QR: chỉ dùng trên PC (dán QR vào bản vẽ), ẩn trên iPad / máy cảm ứng */
+a.tb { text-decoration: none; }
+@media (pointer: coarse) { #btnQr { display: none; } }
+
+/* iPad (màn hình hẹp hơn 1400px, gồm cả iPad Pro 13" xoay ngang 1366px): đưa nhóm nút công cụ xuống hàng thứ 2 */
+@media (max-width: 1400px) {
+  /* cao thêm ~16px: chừa khoảng trống dưới hàng nút thứ 2 để khỏi chạm nhầm vào vùng xem model / danh sách */
+  :root { --toolbar-h: 128px; }
+  #toolbar { flex-wrap: wrap; align-content: flex-start; row-gap: 8px; overflow-x: visible; }
+  #toolbar > .sep { display: none; }
+  #tools { flex-basis: 100%; overflow-x: auto; order: 10; }
+  /* hàng trên còn chỗ: ô cấu hình giãn hết phần còn lại để hiện đủ tên */
+  /* ô model + ô cấu hình luôn chung hàng trên (kể cả iPad dọc); ô cấu hình lấy phần rộng còn lại, thiếu chỗ thì cắt chữ */
+  #modelSelect { flex: 0 1 auto; min-width: 0; max-width: 40%; }
+  #configSelect { flex: 1 1 0; min-width: 0; max-width: none; }
+}
+
+/* iPad nhỏ xoay dọc (≤ 800px): nút gọn lại để hàng thứ 2 vừa màn hình */
+@media (max-width: 800px) {
+  #toolbar .tb { padding: 0 10px; }
+  #tools { gap: 6px; }
+}

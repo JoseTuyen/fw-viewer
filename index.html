@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Formwork 3D Viewer (POC)</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./lib/three/three.module.js",
+        "three/addons/": "./lib/three/addons/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header id="toolbar">
+    <button id="btnPanel" class="tb" data-i18n="btnPanel" data-i18n-title="btnPanelT">☰ 部品</button>
+    <select id="modelSelect" data-i18n-title="modelSelectT"></select>
+    <select id="configSelect" data-i18n-title="configSelectT" hidden></select>
+    <span class="sep"></span>
+    <div id="tools">
+    <button id="btnFit" class="tb" data-i18n="btnFit" data-i18n-title="btnFitT">フィット</button>
+    <button id="btnHide" class="tb" data-i18n="btnHide" data-i18n-title="btnHideT">非表示</button>
+    <button id="btnIsolate" class="tb" data-i18n="btnIsolate" data-i18n-title="btnIsolateT">単独表示</button>
+    <button id="btnShowAll" class="tb" data-i18n="btnShowAll" data-i18n-title="btnShowAllT">すべて表示</button>
+    <button id="btnClear" class="tb" data-i18n="btnClear" data-i18n-title="btnClearT">選択解除</button>
+    <button id="btnBg" class="tb" data-i18n-title="btnBgT">背景 SW</button>
+    <button id="btnMeasure" class="tb toggle" data-i18n="btnMeasure" data-i18n-title="btnMeasureT">📏 測定</button>
+    <a id="btnQr" class="tb" href="qr.html" data-i18n="qrBtn" data-i18n-title="qrBtnT">QR</a>
+    <button id="btnLang" class="tb" data-i18n="langBtn" data-i18n-title="langTitle">🌐 日本語</button>
+    </div>
+    <button id="btnGlb" class="tb" data-i18n-title="btnGlbT" hidden>→ GLB</button>
+    <button id="btnGlbAll" class="tb" data-i18n-title="btnGlbAllT" hidden>→ GLB 一括</button>
+  </header>
+
+  <div id="main">
+    <aside id="panel">
+      <input id="search" type="search" data-i18n-ph="search" placeholder="部品番号・名称で検索…" autocomplete="off">
+      <div id="modelTitle"></div>
+      <ul id="partList"></ul>
+    </aside>
+    <div id="viewport">
+      <canvas id="canvas"></canvas>
+      <div id="info" hidden></div>
+      <div id="measureInfo" hidden></div>
+      <div id="measureLabel" hidden></div>
+      <div id="status"></div>
+      <div id="stats"></div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
