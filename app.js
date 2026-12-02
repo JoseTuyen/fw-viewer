@@ -7,6 +7,9 @@ import { ThreeMFLoader } from 'three/addons/loaders/3MFLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { toCreasedNormals, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { buildIndex, nameOf, parseSwName } from './model-structure.js';
 import { t, getLang, setLang, locale, applyStatic } from './i18n.js';
 import { PACK_SUFFIX, buildPack, loadPack, directUrl } from './pack.js';
@@ -1438,8 +1441,12 @@ function capTriangles(segs, q, out, to3) {
 // ---- Viền đỏ quanh tiết diện cắt ----
 // Tính giao tuyến giữa các tam giác và mặt cắt (CPU). Trong lúc kéo tay nắm thì ẩn, thả tay ra mới tính
 // (model lớn tính mất một chút).
-const outlineMat = new THREE.LineBasicMaterial({ color: 0xff2020, depthFunc: THREE.LessEqualDepth });
-const clipOutline = new THREE.LineSegments(new THREE.BufferGeometry(), outlineMat);
+// nét dày (đơn vị: pixel màn hình). Màu đỏ / đen đổi bằng nút trong bảng 断面, nhớ lựa chọn.
+const OUTLINE_PX = 3;
+const OUTLINE_COLORS = { red: 0xff0000, black: 0x000000 };
+let outlineColor = localStorage.getItem('fw.outlineColor') === 'black' ? 'black' : 'red';
+const outlineMat = new LineMaterial({ color: OUTLINE_COLORS[outlineColor], linewidth: OUTLINE_PX, depthFunc: THREE.LessEqualDepth });
+const clipOutline = new LineSegments2(new LineSegmentsGeometry(), outlineMat);
 clipOutline.frustumCulled = false;
 clipOutline.renderOrder = 1000;
 clip.group.add(clipOutline);
@@ -1518,10 +1525,10 @@ function rebuildClipOutline() {
   }
   capsReady = true;
   clipOutline.geometry.dispose();
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  const g = new LineSegmentsGeometry();
+  if (out.length) g.setPositions(out);
   clipOutline.geometry = g;
-  clipOutline.visible = true;
+  clipOutline.visible = out.length > 0;
   requestRender();
 }
 function scheduleClipOutline() {
@@ -1577,11 +1584,19 @@ function updateClipInfo() {
   if (!clip.on) { clipInfo.hidden = true; return; }
   clipInfo.innerHTML = `<div>${t('clipHint')}</div>`
     + `<button id="btnClipNormal">${t('clipNormal')}</button>`
-    + `<button id="btnClipReset">${t('clipReset')}</button>`;
+    + `<button id="btnClipReset">${t('clipReset')}</button>`
+    + `<button id="btnClipLine">${t('clipLine')}: ${t(outlineColor === 'red' ? 'colRed' : 'colBlack')}</button>`;
   clipInfo.hidden = false;
 }
 clipInfo.addEventListener('click', (e) => {
   if (e.target.id === 'btnClipNormal') viewNormalToFace(faceTowardScreen());
+  if (e.target.id === 'btnClipLine') {
+    outlineColor = outlineColor === 'red' ? 'black' : 'red';
+    localStorage.setItem('fw.outlineColor', outlineColor);
+    outlineMat.color.setHex(OUTLINE_COLORS[outlineColor]);
+    updateClipInfo();
+    requestRender();
+  }
   if (e.target.id === 'btnClipReset') { clip.lastIdx = -1; clipResetBox(); updateClipInfo(); }
 });
 
