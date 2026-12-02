@@ -1353,7 +1353,7 @@ const _cv = new THREE.Vector3();
 // (vòng nằm trong vòng khác = lỗ). Tính bằng CPU nên chạy giống nhau trên PC và iPad.
 // Vòng không kín (mô hình hở) thì bỏ qua, chỉ còn viền đỏ.
 const capScene = new THREE.Scene();
-const capMat = new THREE.MeshBasicMaterial({ color: 0x2f7de1, side: THREE.DoubleSide });
+const capMat = new THREE.MeshBasicMaterial({ color: 0x0000ff, side: THREE.DoubleSide });
 const capMeshes = [];
 for (let i = 0; i < 6; i++) {
   const m = new THREE.Mesh(new THREE.BufferGeometry(), capMat);
