@@ -1,0 +1,8 @@
+Noi dat viewer tren internet (GitHub Pages)
+
+Repo (noi upload file):   https://github.com/JoseTuyen/fw-viewer
+Dia chi viewer (o QR):    https://josetuyen.github.io/fw-viewer/
+Cai dat Pages:            https://github.com/JoseTuyen/fw-viewer/settings/pages
+API key Google Drive:     https://console.cloud.google.com/apis/credentials?project=fw-viewer
+
+Cap nhat viewer: chon tat ca file trong thu muc github-pages nay -> keo vao repo (Add file > Upload files) -> Commit changes.

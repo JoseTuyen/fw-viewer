@@ -66,8 +66,21 @@ function applyBackground() {
 applyBackground();
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(40, 1, 1, 100000);
-scene.add(camera);
+// 2 camera: phối cảnh (透視) và chiếu song song (平行, giống SolidWorks). Mặc định: song song.
+const perspCam = new THREE.PerspectiveCamera(40, 1, 1, 100000);
+const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 100000);
+let orthoHalfH = 1000;  // nửa chiều cao vùng nhìn của camera song song (mm), chưa tính zoom
+let viewAspect = 1;
+let camera = localStorage.getItem('fw.proj') === 'persp' ? perspCam : orthoCam;
+scene.add(perspCam);
+scene.add(orthoCam);
+function updateOrthoFrustum() {
+  orthoCam.top = orthoHalfH;
+  orthoCam.bottom = -orthoHalfH;
+  orthoCam.right = orthoHalfH * viewAspect;
+  orthoCam.left = -orthoHalfH * viewAspect;
+  orthoCam.updateProjectionMatrix();
+}
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.4));
 const headLight = new THREE.DirectionalLight(0xffffff, 1.6);
 headLight.position.set(0.3, 0.6, 1);
@@ -122,8 +135,10 @@ function resize() {
   if (w === 0 || h === 0) return;
   renderer.setSize(w, h, false);
   kegakiMat.uniforms.resY.value = h * renderer.getPixelRatio();
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  viewAspect = w / h;
+  perspCam.aspect = viewAspect;
+  perspCam.updateProjectionMatrix();
+  updateOrthoFrustum();
   requestRender();
 }
 new ResizeObserver(resize).observe(viewport);
@@ -556,6 +571,48 @@ function visibleBox(instances) {
   return box;
 }
 
+let lastSceneRadius = 1000;
+
+// Đổi 透視 <-> 平行, giữ nguyên hướng nhìn, tâm xoay và cỡ nhìn thấy tại tâm xoay.
+function setProjection(mode) {
+  const next = mode === 'persp' ? perspCam : orthoCam;
+  if (next === camera) { updateProjBtn(); return; }
+  const target = controls.target.clone();
+  const dir = camera.position.clone().sub(target);
+  let d = dir.length();
+  if (d < 1e-6) { dir.set(1, 0.8, 1.2); d = 1; }
+  dir.normalize();
+  const tanH = Math.tan(THREE.MathUtils.degToRad(perspCam.fov) / 2);
+  if (next === orthoCam) {
+    orthoHalfH = d * tanH;            // cỡ nhìn thấy ở tâm xoay giữ nguyên
+    orthoCam.zoom = 1;
+    orthoCam.near = 0.1;
+    orthoCam.far = lastSceneRadius * 50 + d;
+    orthoCam.position.copy(target).addScaledVector(dir, Math.max(d, lastSceneRadius * 3));
+    updateOrthoFrustum();
+  } else {
+    const halfH = orthoHalfH / orthoCam.zoom;
+    const nd = halfH / tanH;
+    perspCam.near = Math.max(lastSceneRadius / 2000, 0.1);
+    perspCam.far = lastSceneRadius * 50;
+    perspCam.position.copy(target).addScaledVector(dir, nd);
+    perspCam.updateProjectionMatrix();
+  }
+  next.up.copy(camera.up);
+  next.add(headLight);
+  camera = next;
+  controls.object = camera;
+  controls.target.copy(target);
+  controls.update();
+  localStorage.setItem('fw.proj', camera === orthoCam ? 'ortho' : 'persp');
+  updateProjBtn();
+  requestRender();
+}
+function updateProjBtn() {
+  const b = document.getElementById('btnProj');
+  if (b) b.textContent = t(camera === orthoCam ? 'projOrtho' : 'projPersp');
+}
+
 function fitView() {
   if (!state.index) return;
   const targets = state.selected.size ? [...state.selected] : state.index.instances;
@@ -565,8 +622,8 @@ function fitView() {
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   const radius = Math.max(size.length() / 2, 1);
-  const fov = THREE.MathUtils.degToRad(camera.fov);
-  const dist = radius / Math.sin(Math.min(fov, fov * camera.aspect) / 2);
+  const fov = THREE.MathUtils.degToRad(perspCam.fov);
+  const dist = radius / Math.sin(Math.min(fov, fov * viewAspect) / 2);
 
   // Giữ hướng nhìn hiện tại; lần đầu nhìn chéo kiểu isometric.
   let dir = camera.position.clone().sub(controls.target);
@@ -575,10 +632,21 @@ function fitView() {
 
   const whole = visibleBox(state.index.instances);
   const sceneRadius = Math.max(whole.getSize(new THREE.Vector3()).length() / 2, radius);
-  camera.near = Math.max(sceneRadius / 2000, 0.1);
-  camera.far = sceneRadius * 50;
-  camera.position.copy(center).addScaledVector(dir, dist * 1.05);
-  camera.updateProjectionMatrix();
+  lastSceneRadius = sceneRadius;
+  if (camera === orthoCam) {
+    // song song: đặt camera đủ xa để không cắt model, kích thước nhìn do orthoHalfH quyết định
+    orthoHalfH = radius * 1.05 / Math.min(1, viewAspect);
+    orthoCam.zoom = 1;
+    orthoCam.near = 0.1;
+    orthoCam.far = sceneRadius * 50 + dist;
+    camera.position.copy(center).addScaledVector(dir, Math.max(dist, sceneRadius * 3));
+    updateOrthoFrustum();
+  } else {
+    camera.near = Math.max(sceneRadius / 2000, 0.1);
+    camera.far = sceneRadius * 50;
+    camera.position.copy(center).addScaledVector(dir, dist * 1.05);
+    camera.updateProjectionMatrix();
+  }
   controls.target.copy(center);
   controls.update();
   requestRender();
@@ -784,6 +852,7 @@ const measureLabel = $('measureLabel');
 const measureInfo = $('measureInfo');
 const _mv = new THREE.Vector3();
 const mm = (v) => v.toFixed(1);
+const _depthV = new THREE.Vector3();
 
 function setMeasureMode(on) {
   measure.on = on;
@@ -1047,8 +1116,10 @@ function measureSnapAt(sx, sy, rect, ref = null) {
     meshes.add(h.object);
     if (dx === 0 && dy === 0) hit = h;
   }
-  const maxDist = hit ? hit.distance * 1.002 + 1 : Infinity;
-  const visible = (w) => w.distanceTo(camera.position) <= maxDist; // không bắt điểm bị mặt khác che
+  const viewDir = camera.getWorldDirection(new THREE.Vector3());
+  const depth = (w) => _depthV.subVectors(w, camera.position).dot(viewDir);
+  const maxDepth = hit ? depth(hit.point) * 1.002 + 1 : Infinity;
+  const visible = (w) => depth(w) <= maxDepth; // không bắt điểm bị mặt khác che
 
   const cands = []; // { p, type, score }
   const add = (p, type, score) => { if (score < SNAP_PX) cands.push({ p, type, score }); };
@@ -1599,6 +1670,8 @@ configSelect.onchange = () => {
 };
 $('btnGlb').onclick = () => convertToGlb();
 $('btnMeasure').onclick = () => setMeasureMode(!measure.on);
+$('btnProj').onclick = () => setProjection(camera === orthoCam ? 'persp' : 'ortho');
+updateProjBtn();
 $('btnBg').onclick = () => {
   bgIndex = (bgIndex + 1) % BACKGROUNDS.length;
   localStorage.setItem('fw.bg', BACKGROUNDS[bgIndex].id);
@@ -1611,6 +1684,7 @@ $('btnGlbAll').onclick = convertAll;
 $('btnLang').onclick = () => {
   setLang(getLang() === 'ja' ? 'vi' : 'ja');
   applyBackground();
+  updateProjBtn();
   renderModelSelect();
   if (!configSelect.hidden) fillConfigSelect(modelSelect.value, configSelect.value);
   updateGlbButton();
