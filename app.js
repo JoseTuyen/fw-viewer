@@ -1348,83 +1348,22 @@ scene.add(clip.group);
 }
 const _cv = new THREE.Vector3();
 
-// ---- Tô mặt cắt bằng hatch (sọc chéo kiểu bản vẽ) ----
-// Cách làm: với mỗi mặt hộp đang cắt qua model, đếm bằng stencil xem điểm ảnh nào nhìn "vào bên trong"
-// vật thể tại mặt cắt (mặt sau +1, mặt trước -1), rồi vẽ tấm phẳng hatch đúng chỗ đó.
+// ---- Tô mặt cắt màu xanh (solid) ----
+// Cách làm: từ giao tuyến tam giác × mặt cắt, nối thành các vòng kín cho từng chi tiết, rồi tam giác hoá
+// (vòng nằm trong vòng khác = lỗ). Tính bằng CPU nên chạy giống nhau trên PC và iPad.
+// Vòng không kín (mô hình hở) thì bỏ qua, chỉ còn viền đỏ.
 const capScene = new THREE.Scene();
-const capMat = new THREE.ShaderMaterial({
-  uniforms: {
-    fill: { value: new THREE.Color(0xc9ced3) },
-    line: { value: new THREE.Color(0x30353b) },
-    spacing: { value: 9 * Math.min(window.devicePixelRatio || 1, 2) },
-    width: { value: 1.6 * Math.min(window.devicePixelRatio || 1, 2) },
-  },
-  vertexShader: `
-    #include <clipping_planes_pars_vertex>
-    void main() {
-      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-      gl_Position = projectionMatrix * mvPosition;
-      #include <clipping_planes_vertex>
-    }`,
-  fragmentShader: `
-    #include <clipping_planes_pars_fragment>
-    uniform vec3 fill, line;
-    uniform float spacing, width;
-    void main() {
-      #include <clipping_planes_fragment>
-      float d = mod(gl_FragCoord.x + gl_FragCoord.y, spacing);
-      gl_FragColor = vec4(d < width ? line : fill, 1.0);
-    }`,
-  clipping: true,
-  side: THREE.DoubleSide,
-  stencilWrite: true,
-  stencilRef: 0,
-  stencilFunc: THREE.NotEqualStencilFunc,
-  stencilFail: THREE.KeepStencilOp,
-  stencilZFail: THREE.KeepStencilOp,
-  stencilZPass: THREE.KeepStencilOp,
-});
-const stencilBase = {
-  colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true,
-  stencilFunc: THREE.AlwaysStencilFunc,
-};
-const stencilBack = new THREE.MeshBasicMaterial({
-  ...stencilBase, side: THREE.BackSide,
-  stencilFail: THREE.IncrementWrapStencilOp, stencilZFail: THREE.IncrementWrapStencilOp, stencilZPass: THREE.IncrementWrapStencilOp,
-});
-const stencilFront = new THREE.MeshBasicMaterial({
-  ...stencilBase, side: THREE.FrontSide,
-  stencilFail: THREE.DecrementWrapStencilOp, stencilZFail: THREE.DecrementWrapStencilOp, stencilZPass: THREE.DecrementWrapStencilOp,
-});
+const capMat = new THREE.MeshBasicMaterial({ color: 0x2f7de1, side: THREE.DoubleSide });
 const capMeshes = [];
 for (let i = 0; i < 6; i++) {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(new Array(12).fill(0), 3));
-  g.setIndex([0, 1, 2, 0, 2, 3]);
-  const m = new THREE.Mesh(g, capMat);
+  const m = new THREE.Mesh(new THREE.BufferGeometry(), capMat);
   m.frustumCulled = false;
   m.visible = false;
   capMeshes.push(m);
   capScene.add(m);
 }
+let capsReady = false;
 clip.modelBox = new THREE.Box3();
-
-function updateCapGeometry() {
-  const b = clip.box;
-  const pad = b.getSize(_cv).length() * 0.1 + 10;
-  for (let i = 0; i < 6; i++) {
-    const ax = CLIP_AXES[i], u = (ax + 1) % 3, w = (ax + 2) % 3;
-    const v = boxVal(i);
-    const u0 = b.min.getComponent(u) - pad, u1 = b.max.getComponent(u) + pad;
-    const w0 = b.min.getComponent(w) - pad, w1 = b.max.getComponent(w) + pad;
-    const pos = capMeshes[i].geometry.getAttribute('position');
-    [[u0, w0], [u1, w0], [u1, w1], [u0, w1]].forEach(([a, c], k) => {
-      _cv.set(0, 0, 0).setComponent(ax, v).setComponent(u, a).setComponent(w, c);
-      pos.setXYZ(k, _cv.x, _cv.y, _cv.z);
-    });
-    pos.needsUpdate = true;
-  }
-}
 
 // Mặt hộp nào đang thực sự cắt qua model thì mới tô (đỡ tốn công vẽ).
 function capActive(i) {
@@ -1434,21 +1373,66 @@ function capActive(i) {
 }
 
 function renderClipCaps() {
-  if (!state.root || clip.modelBox.isEmpty()) return;
+  if (!state.root || !capsReady) return;
   for (let i = 0; i < 6; i++) {
     if (!capActive(i)) continue;
-    renderer.clearStencil();
-    renderer.clippingPlanes = [clip.planes[i]];
-    scene.overrideMaterial = stencilBack;
-    renderer.render(scene, camera);
-    scene.overrideMaterial = stencilFront;
-    renderer.render(scene, camera);
-    scene.overrideMaterial = null;
     renderer.clippingPlanes = clip.planes.filter((_, j) => j !== i);
     capMeshes.forEach((m, j) => { m.visible = j === i; });
     renderer.render(capScene, camera);
   }
-  scene.overrideMaterial = null;
+}
+
+// nối các đoạn 2D thành vòng kín, tam giác hoá (chẵn-lẻ: vòng nằm trong vòng khác là lỗ)
+function capTriangles(segs, q, out, to3) {
+  const key = (p) => Math.round(p.x / q) + ',' + Math.round(p.y / q);
+  const adj = new Map();
+  const ks = segs.map(([a, b]) => [key(a), key(b)]);
+  ks.forEach(([ka, kb], s) => {
+    if (ka === kb) return;
+    (adj.get(ka) || adj.set(ka, []).get(ka)).push(s);
+    (adj.get(kb) || adj.set(kb, []).get(kb)).push(s);
+  });
+  const used = new Uint8Array(segs.length);
+  const loops = [];
+  for (let s0 = 0; s0 < segs.length; s0++) {
+    if (used[s0] || ks[s0][0] === ks[s0][1]) continue;
+    used[s0] = 1;
+    const pts = [segs[s0][0], segs[s0][1]];
+    const kStart = ks[s0][0];
+    let kCur = ks[s0][1], closed = false;
+    for (let guard = 0; guard < segs.length; guard++) {
+      if (kCur === kStart) { closed = true; break; }
+      const nx = (adj.get(kCur) || []).find((s) => !used[s]);
+      if (nx === undefined) break;
+      used[nx] = 1;
+      const fwd = ks[nx][0] === kCur;
+      pts.push(fwd ? segs[nx][1] : segs[nx][0]);
+      kCur = fwd ? ks[nx][1] : ks[nx][0];
+    }
+    if (closed) { pts.pop(); if (pts.length >= 3) loops.push(pts); }
+  }
+  if (!loops.length) return;
+  const inside = (p, poly) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  const area = loops.map((l) => Math.abs(THREE.ShapeUtils.area(l)));
+  const depth = loops.map((l, i) => loops.reduce((n, o, j) => n + (j !== i && area[j] > area[i] && inside(l[0], o) ? 1 : 0), 0));
+  loops.forEach((outer, i) => {
+    if (depth[i] % 2) return;
+    const holes = [];
+    loops.forEach((h, j) => {
+      if (depth[j] === depth[i] + 1 && area[j] < area[i] && inside(h[0], outer)) holes.push(h);
+    });
+    const all = outer.concat(...holes);
+    for (const f of THREE.ShapeUtils.triangulateShape(outer.slice(), holes.map((h) => h.slice()))) {
+      for (const k of f) to3(all[k], out);
+    }
+  });
 }
 
 // ---- Viền đỏ quanh tiết diện cắt ----
@@ -1483,8 +1467,13 @@ function rebuildClipOutline() {
     const wb = new THREE.Box3();
     const tol = Math.max(clip.box.getSize(new THREE.Vector3()).length() * 1e-5, 1e-3);
     for (let i = 0; i < 6; i++) {
+      capMeshes[i].geometry.dispose();
+      capMeshes[i].geometry = new THREE.BufferGeometry();
       if (!capActive(i)) continue;
       const ax = CLIP_AXES[i], v = boxVal(i);
+      const ua = (ax + 1) % 3, wa = (ax + 2) % 3;
+      const capPos = [];
+      const to3 = (p2, arr) => { _cv.set(0, 0, 0).setComponent(ax, v).setComponent(ua, p2.x).setComponent(wa, p2.y); arr.push(_cv.x, _cv.y, _cv.z); };
       for (const inst of state.index.instances) {
         if (!isInstanceVisible(inst)) continue;
         for (const mesh of inst.meshes) {
@@ -1497,6 +1486,7 @@ function rebuildClipOutline() {
           const n = idx ? idx.count : pos.count;
           const mw = mesh.matrixWorld;
           const vi = (k) => (idx ? idx.getX(k) : k);
+          const segs2 = [];
           for (let k = 0; k < n; k += 3) {
             va.fromBufferAttribute(pos, vi(k)).applyMatrix4(mw);
             vb.fromBufferAttribute(pos, vi(k + 1)).applyMatrix4(mw);
@@ -1505,18 +1495,28 @@ function rebuildClipOutline() {
             if ((da > 0 && db > 0 && dc > 0) || (da < 0 && db < 0 && dc < 0)) continue;
             const pts = [];
             const edge = (p, q, dp, dq) => {
-              if ((dp > 0) !== (dq > 0) && dp !== dq) pts.push(p.clone().lerp(q, dp / (dp - dq)));
+              if ((dp > 0) === (dq > 0) || dp === dq) return;
+              // luôn nội suy từ cùng một đầu để 2 tam giác chung cạnh cho ra đúng 1 điểm
+              if (dp > 0) { [p, q] = [q, p]; [dp, dq] = [dq, dp]; }
+              pts.push(p.clone().lerp(q, dp / (dp - dq)));
             };
             edge(va, vb, da, db); edge(vb, vc, db, dc); edge(vc, va, dc, da);
             if (pts.length < 2) continue;
+            segs2.push([new THREE.Vector2(pts[0].getComponent(ua), pts[0].getComponent(wa)),
+              new THREE.Vector2(pts[1].getComponent(ua), pts[1].getComponent(wa))]);
             const s = segInBox(pts[0], pts[1], clip.box, tol);
             if (!s) continue;
             out.push(s[0].x, s[0].y, s[0].z, s[1].x, s[1].y, s[1].z);
           }
+          if (segs2.length >= 3) capTriangles(segs2, 0.01, capPos, to3);
         }
       }
+      const cg = new THREE.BufferGeometry();
+      cg.setAttribute('position', new THREE.Float32BufferAttribute(capPos, 3));
+      capMeshes[i].geometry = cg;
     }
   }
+  capsReady = true;
   clipOutline.geometry.dispose();
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
@@ -1526,6 +1526,7 @@ function rebuildClipOutline() {
 }
 function scheduleClipOutline() {
   clipOutline.visible = false;
+  capsReady = false;
   clearTimeout(outlineTimer);
   if (clip.drag.idx >= 0) return; // đang kéo: thả tay mới tính
   outlineTimer = setTimeout(rebuildClipOutline, 60);
@@ -1612,7 +1613,6 @@ function clipSync() {
   const pos = clip.lines.geometry.getAttribute('position');
   E.forEach((k, j) => pos.setXYZ(j, P[k][0], P[k][1], P[k][2]));
   pos.needsUpdate = true;
-  updateCapGeometry();
   scheduleClipOutline();
   requestRender();
 }
@@ -2088,7 +2088,6 @@ function applyColorMode() {
 
 // ---------- Nút trên thanh công cụ ----------
 $('btnPanel').onclick = () => { document.body.classList.toggle('panel-hidden'); resize(); };
-$('btnFit').onclick = fitView;
 $('btnClear').onclick = clearSelection;
 $('btnShowAll').onclick = () => { if (state.index) setVisible(state.index.instances, true); };
 $('btnHide').onclick = () => {
