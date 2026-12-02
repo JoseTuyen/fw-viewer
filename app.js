@@ -1442,7 +1442,7 @@ function capTriangles(segs, q, out, to3) {
 // Tính giao tuyến giữa các tam giác và mặt cắt (CPU). Trong lúc kéo tay nắm thì ẩn, thả tay ra mới tính
 // (model lớn tính mất một chút).
 // nét dày (đơn vị: pixel màn hình). Màu đỏ / đen đổi bằng nút trong bảng 断面, nhớ lựa chọn.
-const OUTLINE_PX = 1.5;
+const OUTLINE_PX = 1;
 const OUTLINE_COLORS = { red: 0xff0000, black: 0x000000 };
 let outlineColor = localStorage.getItem('fw.outlineColor') === 'black' ? 'black' : 'red';
 const outlineMat = new LineMaterial({ color: OUTLINE_COLORS[outlineColor], linewidth: OUTLINE_PX, depthFunc: THREE.LessEqualDepth });
