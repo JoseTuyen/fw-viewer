@@ -48,7 +48,7 @@ const modelSelect = $('modelSelect');
 const configSelect = $('configSelect');
 
 // ---------- Three.js ----------
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); // giới hạn để đỡ nặng GPU iPad
 renderer.setClearColor(0x000000, 0);
 // Nền: chọn bằng nút "Nền" (nhớ lựa chọn trên từng máy)
@@ -71,7 +71,7 @@ const perspCam = new THREE.PerspectiveCamera(40, 1, 1, 100000);
 const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 100000);
 let orthoHalfH = 1000;  // nửa chiều cao vùng nhìn của camera song song (mm), chưa tính zoom
 let viewAspect = 1;
-let camera = localStorage.getItem('fw.proj') === 'persp' ? perspCam : orthoCam;
+let camera = orthoCam; // chi dung chieu song song (giong SolidWorks); perspCam chi de tinh khoang cach khi fit
 scene.add(perspCam);
 scene.add(orthoCam);
 function updateOrthoFrustum() {
@@ -124,7 +124,26 @@ function requestRender() {
   renderQueued = true;
   requestAnimationFrame(() => {
     renderQueued = false;
-    renderer.render(scene, camera);
+    if (clip.on) {
+      updateClipHandles();
+      measure.group.visible = false;
+      clip.group.visible = false;
+      renderer.clippingPlanes = clip.planes;
+      renderer.render(scene, camera);
+      renderer.autoClear = false;
+      renderClipCaps();
+      renderer.clippingPlanes = [];
+      const rootVis = state.root ? state.root.visible : false;
+      if (state.root) state.root.visible = false;
+      measure.group.visible = true;
+      clip.group.visible = true;
+      renderer.autoClear = false;
+      renderer.render(scene, camera);
+      renderer.autoClear = true;
+      if (state.root) state.root.visible = rootVis;
+    } else {
+      renderer.render(scene, camera);
+    }
     updateMeasureLabel();
   });
 }
@@ -397,6 +416,7 @@ function showModel(group, name, kind = '3mf', entry = null) {
   renderPartList();
   updateStats();
   fitView();
+  if (clip.on) clipEnsureBox();
   applyUrlSelection();
   updateGlbButton();
   maybeAutoConvert();
@@ -618,6 +638,7 @@ function fitView() {
   const targets = state.selected.size ? [...state.selected] : state.index.instances;
   let box = visibleBox(targets);
   if (box.isEmpty()) box = visibleBox(state.index.instances);
+  if (clip.on && box.intersectsBox(clip.box)) box.intersect(clip.box); // đang cắt: chỉ vừa khung phần còn lại
   if (box.isEmpty()) return;
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
@@ -821,7 +842,7 @@ function pick(e) {
   pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
   const hits = raycaster.intersectObject(state.root, true);
-  const hit = hits.find((h) => h.object.isMesh && h.object.userData.instance && isInstanceVisible(h.object.userData.instance));
+  const hit = hits.find((h) => h.object.isMesh && h.object.userData.instance && isInstanceVisible(h.object.userData.instance) && clipInside(h.point));
   if (!hit) { clearSelection(); return; }
   const inst = hit.object.userData.instance;
   if (state.selected.size === 1 && state.selected.has(inst)) {
@@ -883,7 +904,7 @@ function facePickAt(sx, sy, rect) {
   pointer.set((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
   const hit = raycaster.intersectObject(state.root, true)
-    .find((h) => h.object.isMesh && h.object.userData.instance && isInstanceVisible(h.object.userData.instance) && h.face);
+    .find((h) => h.object.isMesh && h.object.userData.instance && isInstanceVisible(h.object.userData.instance) && h.face && clipInside(h.point));
   if (!hit) return null;
   const mesh = hit.object;
   const g = mesh.geometry;
@@ -1103,7 +1124,7 @@ function measureSnapAt(sx, sy, rect, ref = null) {
     return _mv.z > 1 ? null : [(_mv.x + 1) / 2 * rect.width, (1 - _mv.y) / 2 * rect.height];
   };
   const sdist = (w) => { const s = scr(w); return s ? Math.hypot(s[0] - sx, s[1] - sy) : Infinity; };
-  const okHit = (h) => h.object.isMesh && h.object.userData.instance && isInstanceVisible(h.object.userData.instance);
+  const okHit = (h) => h.object.isMesh && h.object.userData.instance && isInstanceVisible(h.object.userData.instance) && clipInside(h.point);
 
   // Tia ở điểm chạm + 4 tia lệch quanh nó: lấy các mesh nằm gần điểm chạm (kể cả khi chạm vào giữa lỗ).
   const meshes = new Set();
@@ -1286,6 +1307,431 @@ function endDrag(e) {
 viewport.addEventListener('pointerup', endDrag, { capture: true });
 viewport.addEventListener('pointercancel', endDrag, { capture: true });
 
+
+// ---------- 断面表示 (hộp cắt) ----------
+// Bật nút 断面: quanh model hiện 1 hộp; kéo 6 tay nắm (chấm màu ở giữa mỗi mặt hộp) để thu hẹp
+// vùng hiển thị. Phần nằm ngoài hộp bị cắt bỏ (không chạm chọn / đo được). Hộp theo trục X/Y/Z
+// của assembly. Tắt nút = hiện lại toàn bộ.
+const CLIP_HANDLE_PX = 11;     // bán kính tay nắm (px)
+const CLIP_HIT_PX = 30;        // chạm trong phạm vi này là cầm tay nắm
+const CLIP_AXES = [0, 0, 1, 1, 2, 2];          // trục của 6 mặt: -X +X -Y +Y -Z +Z
+const CLIP_SIGN = [-1, 1, -1, 1, -1, 1];
+const CLIP_COLORS = [0xff5a5a, 0xff5a5a, 0x5adc5a, 0x5adc5a, 0x5a9bff, 0x5a9bff];
+const clip = {
+  on: false,
+  box: new THREE.Box3(),
+  planes: [0, 1, 2, 3, 4, 5].map(() => new THREE.Plane()),
+  group: new THREE.Group(),
+  handles: [],
+  lines: null,
+  drag: { idx: -1, id: null, s0: 0, v0: 0 },
+  lastIdx: -1,   // mặt hộp vừa kéo gần nhất (dùng cho nút nhìn thẳng góc)
+};
+clip.group.name = '__clip';
+clip.group.visible = false;
+scene.add(clip.group);
+{
+  const sg = new THREE.SphereGeometry(1, 20, 14);
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({ color: CLIP_COLORS[i], depthTest: false, transparent: true, opacity: 0.95 }));
+    m.renderOrder = 1002;
+    m.frustumCulled = false;
+    clip.handles.push(m);
+    clip.group.add(m);
+  }
+  const lg = new THREE.BufferGeometry();
+  lg.setAttribute('position', new THREE.Float32BufferAttribute(new Array(24 * 3).fill(0), 3));
+  clip.lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0xffe14d, depthTest: false, transparent: true, opacity: 0.8 }));
+  clip.lines.renderOrder = 1001;
+  clip.lines.frustumCulled = false;
+  clip.group.add(clip.lines);
+}
+const _cv = new THREE.Vector3();
+
+// ---- Tô mặt cắt bằng hatch (sọc chéo kiểu bản vẽ) ----
+// Cách làm: với mỗi mặt hộp đang cắt qua model, đếm bằng stencil xem điểm ảnh nào nhìn "vào bên trong"
+// vật thể tại mặt cắt (mặt sau +1, mặt trước -1), rồi vẽ tấm phẳng hatch đúng chỗ đó.
+const capScene = new THREE.Scene();
+const capMat = new THREE.ShaderMaterial({
+  uniforms: {
+    fill: { value: new THREE.Color(0xc9ced3) },
+    line: { value: new THREE.Color(0x30353b) },
+    spacing: { value: 9 * Math.min(window.devicePixelRatio || 1, 2) },
+    width: { value: 1.6 * Math.min(window.devicePixelRatio || 1, 2) },
+  },
+  vertexShader: `
+    #include <clipping_planes_pars_vertex>
+    void main() {
+      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * mvPosition;
+      #include <clipping_planes_vertex>
+    }`,
+  fragmentShader: `
+    #include <clipping_planes_pars_fragment>
+    uniform vec3 fill, line;
+    uniform float spacing, width;
+    void main() {
+      #include <clipping_planes_fragment>
+      float d = mod(gl_FragCoord.x + gl_FragCoord.y, spacing);
+      gl_FragColor = vec4(d < width ? line : fill, 1.0);
+    }`,
+  clipping: true,
+  side: THREE.DoubleSide,
+  stencilWrite: true,
+  stencilRef: 0,
+  stencilFunc: THREE.NotEqualStencilFunc,
+  stencilFail: THREE.KeepStencilOp,
+  stencilZFail: THREE.KeepStencilOp,
+  stencilZPass: THREE.KeepStencilOp,
+});
+const stencilBase = {
+  colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true,
+  stencilFunc: THREE.AlwaysStencilFunc,
+};
+const stencilBack = new THREE.MeshBasicMaterial({
+  ...stencilBase, side: THREE.BackSide,
+  stencilFail: THREE.IncrementWrapStencilOp, stencilZFail: THREE.IncrementWrapStencilOp, stencilZPass: THREE.IncrementWrapStencilOp,
+});
+const stencilFront = new THREE.MeshBasicMaterial({
+  ...stencilBase, side: THREE.FrontSide,
+  stencilFail: THREE.DecrementWrapStencilOp, stencilZFail: THREE.DecrementWrapStencilOp, stencilZPass: THREE.DecrementWrapStencilOp,
+});
+const capMeshes = [];
+for (let i = 0; i < 6; i++) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(new Array(12).fill(0), 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  const m = new THREE.Mesh(g, capMat);
+  m.frustumCulled = false;
+  m.visible = false;
+  capMeshes.push(m);
+  capScene.add(m);
+}
+clip.modelBox = new THREE.Box3();
+
+function updateCapGeometry() {
+  const b = clip.box;
+  const pad = b.getSize(_cv).length() * 0.1 + 10;
+  for (let i = 0; i < 6; i++) {
+    const ax = CLIP_AXES[i], u = (ax + 1) % 3, w = (ax + 2) % 3;
+    const v = boxVal(i);
+    const u0 = b.min.getComponent(u) - pad, u1 = b.max.getComponent(u) + pad;
+    const w0 = b.min.getComponent(w) - pad, w1 = b.max.getComponent(w) + pad;
+    const pos = capMeshes[i].geometry.getAttribute('position');
+    [[u0, w0], [u1, w0], [u1, w1], [u0, w1]].forEach(([a, c], k) => {
+      _cv.set(0, 0, 0).setComponent(ax, v).setComponent(u, a).setComponent(w, c);
+      pos.setXYZ(k, _cv.x, _cv.y, _cv.z);
+    });
+    pos.needsUpdate = true;
+  }
+}
+
+// Mặt hộp nào đang thực sự cắt qua model thì mới tô (đỡ tốn công vẽ).
+function capActive(i) {
+  const ax = CLIP_AXES[i];
+  const v = boxVal(i);
+  return v > clip.modelBox.min.getComponent(ax) && v < clip.modelBox.max.getComponent(ax);
+}
+
+function renderClipCaps() {
+  if (!state.root || clip.modelBox.isEmpty()) return;
+  for (let i = 0; i < 6; i++) {
+    if (!capActive(i)) continue;
+    renderer.clearStencil();
+    renderer.clippingPlanes = [clip.planes[i]];
+    scene.overrideMaterial = stencilBack;
+    renderer.render(scene, camera);
+    scene.overrideMaterial = stencilFront;
+    renderer.render(scene, camera);
+    scene.overrideMaterial = null;
+    renderer.clippingPlanes = clip.planes.filter((_, j) => j !== i);
+    capMeshes.forEach((m, j) => { m.visible = j === i; });
+    renderer.render(capScene, camera);
+  }
+  scene.overrideMaterial = null;
+}
+
+// ---- Viền đỏ quanh tiết diện cắt ----
+// Tính giao tuyến giữa các tam giác và mặt cắt (CPU). Trong lúc kéo tay nắm thì ẩn, thả tay ra mới tính
+// (model lớn tính mất một chút).
+const outlineMat = new THREE.LineBasicMaterial({ color: 0xff2020, depthFunc: THREE.LessEqualDepth });
+const clipOutline = new THREE.LineSegments(new THREE.BufferGeometry(), outlineMat);
+clipOutline.frustumCulled = false;
+clipOutline.renderOrder = 1000;
+clip.group.add(clipOutline);
+let outlineTimer = 0;
+
+function segInBox(a, b, box, e) {
+  // cắt đoạn ab theo hộp (Liang–Barsky); trả về [p, q] hoặc null
+  let t0 = 0, t1 = 1;
+  for (let k = 0; k < 3; k++) {
+    const p0 = a.getComponent(k), d = b.getComponent(k) - p0;
+    const lo = box.min.getComponent(k) - e, hi = box.max.getComponent(k) + e;
+    if (Math.abs(d) < 1e-12) { if (p0 < lo || p0 > hi) return null; continue; }
+    let ta = (lo - p0) / d, tb = (hi - p0) / d;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+    if (t0 > t1) return null;
+  }
+  return [a.clone().lerp(b, t0), a.clone().lerp(b, t1)];
+}
+
+function rebuildClipOutline() {
+  const out = [];
+  if (clip.on && state.root) {
+    const va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
+    const wb = new THREE.Box3();
+    const tol = Math.max(clip.box.getSize(new THREE.Vector3()).length() * 1e-5, 1e-3);
+    for (let i = 0; i < 6; i++) {
+      if (!capActive(i)) continue;
+      const ax = CLIP_AXES[i], v = boxVal(i);
+      for (const inst of state.index.instances) {
+        if (!isInstanceVisible(inst)) continue;
+        for (const mesh of inst.meshes) {
+          const g = mesh.geometry;
+          if (!g.boundingBox) g.computeBoundingBox();
+          wb.copy(g.boundingBox).applyMatrix4(mesh.matrixWorld);
+          if (wb.min.getComponent(ax) > v || wb.max.getComponent(ax) < v || !wb.intersectsBox(clip.box)) continue;
+          const pos = g.getAttribute('position');
+          const idx = g.index;
+          const n = idx ? idx.count : pos.count;
+          const mw = mesh.matrixWorld;
+          const vi = (k) => (idx ? idx.getX(k) : k);
+          for (let k = 0; k < n; k += 3) {
+            va.fromBufferAttribute(pos, vi(k)).applyMatrix4(mw);
+            vb.fromBufferAttribute(pos, vi(k + 1)).applyMatrix4(mw);
+            vc.fromBufferAttribute(pos, vi(k + 2)).applyMatrix4(mw);
+            const da = va.getComponent(ax) - v, db = vb.getComponent(ax) - v, dc = vc.getComponent(ax) - v;
+            if ((da > 0 && db > 0 && dc > 0) || (da < 0 && db < 0 && dc < 0)) continue;
+            const pts = [];
+            const edge = (p, q, dp, dq) => {
+              if ((dp > 0) !== (dq > 0) && dp !== dq) pts.push(p.clone().lerp(q, dp / (dp - dq)));
+            };
+            edge(va, vb, da, db); edge(vb, vc, db, dc); edge(vc, va, dc, da);
+            if (pts.length < 2) continue;
+            const s = segInBox(pts[0], pts[1], clip.box, tol);
+            if (!s) continue;
+            out.push(s[0].x, s[0].y, s[0].z, s[1].x, s[1].y, s[1].z);
+          }
+        }
+      }
+    }
+  }
+  clipOutline.geometry.dispose();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  clipOutline.geometry = g;
+  clipOutline.visible = true;
+  requestRender();
+}
+function scheduleClipOutline() {
+  clipOutline.visible = false;
+  clearTimeout(outlineTimer);
+  if (clip.drag.idx >= 0) return; // đang kéo: thả tay mới tính
+  outlineTimer = setTimeout(rebuildClipOutline, 60);
+}
+
+// ---- Nhìn thẳng góc vào mặt cắt (giống 平面に垂直に表示 của SW) ----
+// mặt hộp đang hướng về màn hình nhiều nhất (có thể không phải mặt bị cắt)
+function faceTowardScreen() {
+  const v = camera.position.clone().sub(controls.target).normalize();
+  let best = 0, bd = -Infinity;
+  for (let i = 0; i < 6; i++) {
+    const d = v.getComponent(CLIP_AXES[i]) * CLIP_SIGN[i];
+    if (d > bd) { bd = d; best = i; }
+  }
+  return best;
+}
+function viewNormalToFace(i) {
+  if (i < 0) return;
+  const ax = CLIP_AXES[i];
+  const keep = clip.box.clone();
+  if (!keep.intersectsBox(clip.modelBox)) return;
+  keep.intersect(clip.modelBox);
+  const center = keep.getCenter(new THREE.Vector3());
+  center.setComponent(ax, boxVal(i));
+  // nhìn từ phía đã bị cắt bỏ vào phần còn lại
+  const dir = new THREE.Vector3().setComponent(ax, CLIP_SIGN[i]);
+  // bấm lần 2 khi đang nhìn đúng mặt đó thì xoay 180° nhìn từ phía ngược lại (giống SW)
+  const cur = camera.position.clone().sub(controls.target).normalize();
+  if (cur.dot(dir) > 0.999 && controls.target.distanceTo(center) < 1e-3 * Math.max(lastSceneRadius, 1)) dir.negate();
+  if (ax === 1) dir.z += 1e-4; // tránh nhìn đúng trục "lên" của camera
+  dir.normalize();
+  const size = keep.getSize(new THREE.Vector3());
+  const u = (ax + 1) % 3, w = (ax + 2) % 3;
+  const radius = Math.max(size.getComponent(u), size.getComponent(w), 1) / 2;
+  const dist = Math.max(lastSceneRadius * 3, radius * 4);
+  orthoHalfH = radius * 1.15 / Math.min(1, viewAspect);
+  orthoCam.zoom = 1;
+  orthoCam.far = lastSceneRadius * 50 + dist;
+  camera.position.copy(center).addScaledVector(dir, dist);
+  updateOrthoFrustum();
+  controls.target.copy(center);
+  controls.update();
+  requestRender();
+}
+
+const clipInfo = $('clipInfo');
+function updateClipInfo() {
+  if (!clip.on) { clipInfo.hidden = true; return; }
+  clipInfo.innerHTML = `<div>${t('clipHint')}</div>`
+    + `<button id="btnClipNormal">${t('clipNormal')}</button>`
+    + `<button id="btnClipReset">${t('clipReset')}</button>`;
+  clipInfo.hidden = false;
+}
+clipInfo.addEventListener('click', (e) => {
+  if (e.target.id === 'btnClipNormal') viewNormalToFace(faceTowardScreen());
+  if (e.target.id === 'btnClipReset') { clip.lastIdx = -1; clipResetBox(); updateClipInfo(); }
+});
+
+function clipInside(p) {
+  if (!clip.on) return true;
+  const b = clip.box;
+  const e = 1e-3;
+  return p.x >= b.min.x - e && p.x <= b.max.x + e && p.y >= b.min.y - e && p.y <= b.max.y + e && p.z >= b.min.z - e && p.z <= b.max.z + e;
+}
+const boxVal = (i) => (CLIP_SIGN[i] < 0 ? clip.box.min : clip.box.max).getComponent(CLIP_AXES[i]);
+
+function clipSync() {
+  const b = clip.box;
+  // mặt phẳng giữ lại phía bên trong hộp
+  clip.planes[0].set(new THREE.Vector3(1, 0, 0), -b.min.x);
+  clip.planes[1].set(new THREE.Vector3(-1, 0, 0), b.max.x);
+  clip.planes[2].set(new THREE.Vector3(0, 1, 0), -b.min.y);
+  clip.planes[3].set(new THREE.Vector3(0, -1, 0), b.max.y);
+  clip.planes[4].set(new THREE.Vector3(0, 0, 1), -b.min.z);
+  clip.planes[5].set(new THREE.Vector3(0, 0, -1), b.max.z);
+  const c = b.getCenter(new THREE.Vector3());
+  for (let i = 0; i < 6; i++) {
+    const h = clip.handles[i].position.copy(c);
+    h.setComponent(CLIP_AXES[i], boxVal(i));
+  }
+  const { min: a, max: z } = b;
+  const P = [[a.x, a.y, a.z], [z.x, a.y, a.z], [z.x, z.y, a.z], [a.x, z.y, a.z], [a.x, a.y, z.z], [z.x, a.y, z.z], [z.x, z.y, z.z], [a.x, z.y, z.z]];
+  const E = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
+  const pos = clip.lines.geometry.getAttribute('position');
+  E.forEach((k, j) => pos.setXYZ(j, P[k][0], P[k][1], P[k][2]));
+  pos.needsUpdate = true;
+  updateCapGeometry();
+  scheduleClipOutline();
+  requestRender();
+}
+
+// tay nắm luôn cùng cỡ trên màn hình
+function updateClipHandles() {
+  const h = viewport.clientHeight || 1;
+  let worldPerPx;
+  if (camera.isOrthographicCamera) worldPerPx = (camera.top - camera.bottom) / camera.zoom / h;
+  else worldPerPx = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.position.distanceTo(controls.target) / h;
+  for (const m of clip.handles) m.scale.setScalar(CLIP_HANDLE_PX * worldPerPx);
+}
+
+function clipResetBox() {
+  if (!state.index) return;
+  const b = visibleBox(state.index.instances);
+  if (b.isEmpty()) return;
+  clip.modelBox.copy(b);
+  const pad = Math.max(b.getSize(_cv).length() * 0.01, 1);
+  clip.box.copy(b).expandByScalar(pad);
+  clipSync();
+}
+function clipEnsureBox() {
+  const b = visibleBox(state.index.instances);
+  clip.modelBox.copy(b);
+  if (b.isEmpty() || !b.intersectsBox(clip.box)) clipResetBox();
+  else clipSync();
+}
+
+function setClipMode(on) {
+  if (on && !state.index) return;
+  clip.on = on;
+  $('btnClip').classList.toggle('on', on);
+  clip.group.visible = on;
+  if (on) { clip.lastIdx = -1; clipResetBox(); }
+  updateClipInfo();
+  renderer.clippingPlanes = [];
+  requestRender();
+}
+
+function clipHandleAt(sx, sy, rect) {
+  let idx = -1;
+  let best = CLIP_HIT_PX;
+  clip.handles.forEach((m, i) => {
+    _cv.copy(m.position).project(camera);
+    if (_cv.z > 1) return;
+    const d = Math.hypot((_cv.x + 1) / 2 * rect.width - sx, (1 - _cv.y) / 2 * rect.height - sy);
+    if (d < best) { best = d; idx = i; }
+  });
+  return idx;
+}
+
+// Vị trí dọc theo trục (toạ độ thế giới) gần tia chạm nhất -> kéo tay nắm theo đúng trục của nó.
+function clipAxisParam(i, sx, sy, rect) {
+  pointer.set((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const o = raycaster.ray.origin, d = raycaster.ray.direction;
+  const p0 = clip.handles[i].position;
+  const a = new THREE.Vector3().setComponent(CLIP_AXES[i], 1);
+  const w0 = new THREE.Vector3().subVectors(p0, o);
+  const b = a.dot(d);
+  const den = 1 - b * b;
+  if (den < 1e-6) return null; // trục đang hướng thẳng vào màn hình
+  const s = (b * d.dot(w0) - a.dot(w0)) / den;
+  return p0.getComponent(CLIP_AXES[i]) + s;
+}
+
+viewport.addEventListener('pointerdown', (e) => {
+  if (clip.drag.idx >= 0) { e.stopPropagation(); return; }
+  if (!clip.on || drag.idx >= 0 || e.target !== canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+  const idx = clipHandleAt(sx, sy, rect);
+  if (idx < 0) return;
+  const s0 = clipAxisParam(idx, sx, sy, rect);
+  if (s0 == null) return;
+  e.stopPropagation();
+  e.preventDefault();
+  clip.drag = { idx, id: e.pointerId, s0, v0: boxVal(idx) };
+  clip.lastIdx = idx;
+  clipOutline.visible = false;
+  clip.handles[idx].material.opacity = 1;
+  canvas.setPointerCapture(e.pointerId);
+}, { capture: true });
+viewport.addEventListener('pointermove', (e) => {
+  const dg = clip.drag;
+  if (dg.idx < 0) return;
+  e.stopPropagation();
+  if (e.pointerId !== dg.id) return;
+  const rect = canvas.getBoundingClientRect();
+  const s = clipAxisParam(dg.idx, e.clientX - rect.left, e.clientY - rect.top, rect);
+  if (s == null) return;
+  const ax = CLIP_AXES[dg.idx];
+  const size = clip.box.getSize(_cv);
+  const minGap = Math.max(size.length() * 0.002, 1); // không cho 2 mặt đối diện chạm nhau
+  let v = dg.v0 + (s - dg.s0);
+  if (CLIP_SIGN[dg.idx] < 0) {
+    v = Math.min(v, clip.box.max.getComponent(ax) - minGap);
+    clip.box.min.setComponent(ax, v);
+  } else {
+    v = Math.max(v, clip.box.min.getComponent(ax) + minGap);
+    clip.box.max.setComponent(ax, v);
+  }
+  // giữ nguyên điểm bắt đầu theo vị trí mới của tay nắm
+  dg.s0 = s; dg.v0 = v;
+  clipSync();
+}, { capture: true });
+function endClipDrag(e) {
+  if (clip.drag.idx < 0) return;
+  e.stopPropagation();
+  if (e.pointerId !== clip.drag.id) return;
+  clip.drag = { idx: -1, id: null, s0: 0, v0: 0 };
+  updateClipInfo();
+  scheduleClipOutline();
+  requestRender();
+}
+viewport.addEventListener('pointerup', endClipDrag, { capture: true });
+viewport.addEventListener('pointercancel', endClipDrag, { capture: true });
+
 function rebuildMeasure() {
   for (const c of [...measure.group.children]) {
     c.geometry.dispose();
@@ -1406,21 +1852,28 @@ const kegakiMat = new THREE.ShaderMaterial({
     resY: { value: 1000 },
     dash: { value: 16 * DPR }, gap: { value: 4 * DPR }, dot: { value: 2 * DPR },
   },
+  clipping: true,
   vertexShader: `
+    #include <clipping_planes_pars_vertex>
     attribute float lineDist;
     uniform float resY;
     varying float vDistPx;
     void main() {
-      vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      float pxPerUnit = projectionMatrix[1][1] * 0.5 * resY / max(-mv.z, 1e-3);
+      vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+      // chieu song song: projectionMatrix[3][3] = 1 -> so pixel / mm khong phu thuoc khoang cach
+      float w = projectionMatrix[3][3] > 0.5 ? 1.0 : max(-mvPosition.z, 1e-3);
+      float pxPerUnit = projectionMatrix[1][1] * 0.5 * resY / w;
       vDistPx = lineDist * pxPerUnit;
-      gl_Position = projectionMatrix * mv;
+      gl_Position = projectionMatrix * mvPosition;
+      #include <clipping_planes_vertex>
     }`,
   fragmentShader: `
+    #include <clipping_planes_pars_fragment>
     uniform vec3 color;
     uniform float dash, gap, dot;
     varying float vDistPx;
     void main() {
+      #include <clipping_planes_fragment>
       float period = dash + gap + dot + gap;
       float t = mod(vDistPx, period);
       if ((t > dash && t < dash + gap) || t > dash + gap + dot) discard;
@@ -1670,8 +2123,7 @@ configSelect.onchange = () => {
 };
 $('btnGlb').onclick = () => convertToGlb();
 $('btnMeasure').onclick = () => setMeasureMode(!measure.on);
-$('btnProj').onclick = () => setProjection(camera === orthoCam ? 'persp' : 'ortho');
-updateProjBtn();
+$('btnClip').onclick = () => setClipMode(!clip.on);
 $('btnBg').onclick = () => {
   bgIndex = (bgIndex + 1) % BACKGROUNDS.length;
   localStorage.setItem('fw.bg', BACKGROUNDS[bgIndex].id);
@@ -1685,6 +2137,7 @@ $('btnLang').onclick = () => {
   setLang(getLang() === 'ja' ? 'vi' : 'ja');
   applyBackground();
   updateProjBtn();
+  updateClipInfo();
   renderModelSelect();
   if (!configSelect.hidden) fillConfigSelect(modelSelect.value, configSelect.value);
   updateGlbButton();
@@ -1824,4 +2277,4 @@ async function makePack() {
 })();
 
 // Cho phép kiểm tra từ console / test tự động
-window.__viewer = { facePickAt, setMeasureKind, makePack, openPack, state, loadKegaki, parseKegaki, measureSnapAt, loopCenter, THREE, measure, setMeasureMode, scene, camera, controls, fitView, selectInstances, requestRender, convertToGlb, convertAll, loadModelList };
+window.__viewer = { clip, setClipMode, clipSync, viewNormalToFace, updateClipInfo, facePickAt, setMeasureKind, makePack, openPack, state, loadKegaki, parseKegaki, measureSnapAt, loopCenter, THREE, measure, setMeasureMode, scene, camera, controls, fitView, selectInstances, requestRender, convertToGlb, convertAll, loadModelList };

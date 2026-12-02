@@ -208,6 +208,21 @@ body.panel-hidden #panel { display: none; }
   pointer-events: none;
 }
 #measureInfo[hidden], #measureLabel[hidden] { display: none; }
+/* 断面 */
+#clipInfo {
+  position: absolute; right: 12px; top: 12px;
+  max-width: 300px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(20, 24, 28, 0.88); border-left: 4px solid #ff4040;
+  font-size: 13px; line-height: 1.5; color: #ddd;
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+}
+#clipInfo > div { flex-basis: 100%; }
+#clipInfo button {
+  min-height: 40px; padding: 0 12px; border-radius: 8px; font-size: 14px;
+  border: 1px solid #555; background: #2a2f35; color: #eee; cursor: pointer;
+}
+#clipInfo button:disabled { opacity: 0.4; cursor: default; }
+#clipInfo[hidden] { display: none; }
 
 /* Nhóm nút công cụ (Fit … Đo) */
 #tools { display: flex; align-items: center; gap: 8px; flex: 1 0 auto; }
