@@ -2130,8 +2130,11 @@ $('btnMulti').onclick = () => setMultiSel(!multiSel);
 $('btnIsolate').onclick = () => {
   if (!state.index || !state.selected.size) return;
   state.index.instances.forEach((i) => { i.node.visible = state.selected.has(i); });
+  fitView(); // phóng vừa nhóm đang chọn trước khi bỏ chọn
+  // Sau khi 単独表示 thì bỏ chọn để chi tiết hiện đúng màu thật (màu cam chỉ dùng lúc đang chọn)
+  state.selected.clear();
+  applyHighlight();
   renderPartList();
-  fitView();
 };
 modelSelect.onchange = () => {
   const base = modelSelect.value;
