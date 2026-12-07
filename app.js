@@ -703,6 +703,18 @@ function selectInstances(list, additive = false) {
   applyHighlight();
 }
 
+// Chọn nhiều (cho iPad): bật nút 複数選択 thì mỗi lần chạm sẽ thêm / bỏ chi tiết khỏi vùng chọn.
+let multiSel = false;
+function toggleInstances(list) {
+  const allIn = list.every((i) => state.selected.has(i));
+  list.forEach((i) => (allIn ? state.selected.delete(i) : state.selected.add(i)));
+  applyHighlight();
+}
+function setMultiSel(on) {
+  multiSel = on;
+  $('btnMulti').classList.toggle('on', on);
+}
+
 function clearSelection() {
   state.selected.clear();
   applyHighlight();
@@ -806,13 +818,13 @@ partListEl.addEventListener('click', (ev) => {
     return;
   }
   if (inst) {
-    selectInstances([inst]);
+    if (multiSel) toggleInstances([inst]); else selectInstances([inst]);
     return;
   }
   // Chạm vào dòng Part: chọn mọi vị trí cùng mã (Location mode) và mở/đóng danh sách vị trí.
   if (state.expanded.has(part.key)) state.expanded.delete(part.key);
   else state.expanded.add(part.key);
-  selectInstances(part.instances);
+  if (multiSel) toggleInstances(part.instances); else selectInstances(part.instances);
   renderPartList();
 });
 
@@ -846,9 +858,11 @@ function pick(e) {
   raycaster.setFromCamera(pointer, camera);
   const hits = raycaster.intersectObject(state.root, true);
   const hit = hits.find((h) => h.object.isMesh && h.object.userData.instance && isInstanceVisible(h.object.userData.instance) && clipInside(h.point));
-  if (!hit) { clearSelection(); return; }
+  if (!hit) { if (!multiSel) clearSelection(); return; }
   const inst = hit.object.userData.instance;
-  if (state.selected.size === 1 && state.selected.has(inst)) {
+  if (multiSel) {
+    toggleInstances([inst]);
+  } else if (state.selected.size === 1 && state.selected.has(inst)) {
     // Chạm lần nữa vào cùng chi tiết: chọn mọi vị trí cùng mã Part.
     selectInstances(partOf(inst).instances);
   } else {
@@ -2112,6 +2126,7 @@ $('btnHide').onclick = () => {
   setVisible(list, false);
   applyHighlight();
 };
+$('btnMulti').onclick = () => setMultiSel(!multiSel);
 $('btnIsolate').onclick = () => {
   if (!state.index || !state.selected.size) return;
   state.index.instances.forEach((i) => { i.node.visible = state.selected.has(i); });
